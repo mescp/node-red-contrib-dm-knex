@@ -1,0 +1,297 @@
+<script type="text/javascript">
+    RED.nodes.registerType('dm-knex', {
+        category:  'storage',
+        color:     '#F1948A',
+        defaults: {
+            name:        { value: '' },
+            server:      { value: '', type: 'dm-knex-config', required: true },
+            mode:        { value: 'sql' },
+            operation:   { value: 'query' },
+            sqlTemplate: { value: '' },
+            knexCode:    { value: "return knex('SCHEMA.TABLE_NAME')\n  .where('ID', msg.payload.id)\n  .select();" },
+            outputField: { value: 'payload' },
+            maxRows:     { value: 200, validate: RED.validators.number() },
+        },
+        inputs:  1,
+        outputs: 1,
+        icon:    'db.svg',
+        label: function () {
+            const op   = this.operation === 'query' ? '查询' : '执行';
+            const mode = this.mode === 'sql' ? 'SQL' : 'Knex';
+            return this.name || (mode + ' · ' + op);
+        },
+        labelStyle: function () {
+            return this.name ? 'node_label_italic' : '';
+        },
+        oneditprepare: function () {
+            // ── 模式 / 操作 联动显示 ──────────────────────────────────────────────
+            function syncModeDisplay() {
+                const mode = $('#node-input-mode').val();
+                if (mode === 'sql') {
+                    $('#dm-section-sql').show();
+                    $('#dm-section-knex').hide();
+                } else {
+                    $('#dm-section-sql').hide();
+                    $('#dm-section-knex').show();
+                }
+            }
+
+            function syncOperationDisplay() {
+                const op = $('#node-input-operation').val();
+                $('#dm-row-maxrows').toggle(op === 'query');
+            }
+
+            $('#node-input-mode').on('change', syncModeDisplay);
+            $('#node-input-operation').on('change', syncOperationDisplay);
+            syncModeDisplay();
+            syncOperationDisplay();
+
+            // ── 全屏编辑器 ───────────────────────────────────────────────────────
+            // 动态创建 overlay（避免多实例重复创建）
+            if ($('#dm-fs-overlay').length === 0) {
+                $('body').append(
+                    '<div id="dm-fs-overlay" style="' +
+                        'display:none; position:fixed; top:0; left:0; right:0; bottom:0;' +
+                        'z-index:9999; background:rgba(0,0,0,0.88);' +
+                        'flex-direction:column; padding:20px; box-sizing:border-box;">' +
+                        '<div style="display:flex; justify-content:space-between; align-items:center; padding-bottom:10px;">' +
+                            '<span id="dm-fs-title" style="color:#ddd; font-size:14px; font-weight:bold;"></span>' +
+                            '<span style="color:#888; font-size:12px;">Esc 取消 &nbsp;|&nbsp; Ctrl+Enter 确认</span>' +
+                        '</div>' +
+                        '<textarea id="dm-fs-editor" style="' +
+                            'flex:1; width:100%; font-family:monospace; font-size:13px;' +
+                            'background:#1e1e1e; color:#d4d4d4; border:1px solid #555;' +
+                            'padding:12px; box-sizing:border-box; resize:none; line-height:1.6; border-radius:4px;' +
+                        '"></textarea>' +
+                        '<div style="display:flex; justify-content:flex-end; gap:8px; padding-top:12px;">' +
+                            '<button id="dm-fs-cancel" class="ui-button ui-widget ui-state-default" style="padding:6px 18px;">取消</button>' +
+                            '<button id="dm-fs-confirm" class="ui-button ui-widget ui-state-default" style="padding:6px 18px; background:#27ae60; color:#fff; border-color:#1e8449;">确认</button>' +
+                        '</div>' +
+                    '</div>'
+                );
+            }
+
+            var _fsTargetId = null;
+
+            function openFs(sourceId, title) {
+                _fsTargetId = sourceId;
+                $('#dm-fs-title').text(title);
+                $('#dm-fs-editor').val($('#' + sourceId).val());
+                $('#dm-fs-overlay').css('display', 'flex');
+                setTimeout(function () { $('#dm-fs-editor').focus(); }, 50);
+            }
+
+            function closeFs(apply) {
+                if (apply && _fsTargetId) {
+                    $('#' + _fsTargetId).val($('#dm-fs-editor').val());
+                }
+                $('#dm-fs-overlay').css('display', 'none');
+                _fsTargetId = null;
+            }
+
+            $('#dm-btn-sql-fs').on('click', function () {
+                openFs('node-input-sqlTemplate', 'SQL 语句全屏编辑');
+            });
+            $('#dm-btn-knex-fs').on('click', function () {
+                openFs('node-input-knexCode', 'Knex Builder 全屏编辑');
+            });
+
+            // 使用事件委托避免重复绑定
+            $(document).off('click.dm-fs-confirm').on('click.dm-fs-confirm', '#dm-fs-confirm', function () { closeFs(true); });
+            $(document).off('click.dm-fs-cancel').on('click.dm-fs-cancel',   '#dm-fs-cancel',  function () { closeFs(false); });
+            $(document).off('keydown.dm-fs').on('keydown.dm-fs', function (e) {
+                if ($('#dm-fs-overlay').css('display') !== 'none') {
+                    if (e.key === 'Escape') { closeFs(false); }
+                    if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { closeFs(true); }
+                }
+            });
+        },
+
+        oneditsave: function () {
+            $(document).off('keydown.dm-fs').off('click.dm-fs-confirm').off('click.dm-fs-cancel');
+            $('#dm-fs-overlay').css('display', 'none');
+
+            // ── 仅 SQL 模式需要校验 ──────────────────────────────────────────────
+            var mode      = $('#node-input-mode').val();
+            var operation = $('#node-input-operation').val();
+            if (mode !== 'sql') { return; }
+
+            var sql      = $('#node-input-sqlTemplate').val() || '';
+            var stripped = sql.replace(/--[^\n]*/g, '');
+            var m        = stripped.match(/\b(SELECT|UPDATE|INSERT|DELETE|MERGE)\b/i);
+            if (!m) { return; }
+
+            var keyword = m[1].toUpperCase();
+            var errMsg  = null;
+
+            if (operation === 'query' && /^(UPDATE|INSERT|DELETE|MERGE)$/.test(keyword)) {
+                errMsg = '操作为「查询」时，SQL 语句不应包含写操作语句（' + keyword + '）';
+            } else if (operation === 'execute' && keyword === 'SELECT') {
+                errMsg = '操作为「执行」时，SQL 语句不应包含 SELECT 查询语句';
+            }
+
+            if (errMsg) {
+                RED.notify(errMsg, { type: 'error', timeout: 5000 });
+            }
+        },
+
+        oneditcancel: function () {
+            $(document).off('keydown.dm-fs').off('click.dm-fs-confirm').off('click.dm-fs-cancel');
+            $('#dm-fs-overlay').css('display', 'none');
+        },
+    });
+</script>
+
+<script type="text/html" data-template-name="dm-knex">
+    <!-- 名称 -->
+    <div class="form-row">
+        <label for="node-input-name"><i class="fa fa-tag"></i> 名称</label>
+        <input type="text" id="node-input-name" placeholder="节点名称（可选）">
+    </div>
+
+    <!-- 数据库连接 -->
+    <div class="form-row">
+        <label for="node-input-server"><i class="fa fa-database"></i> 数据库</label>
+        <input type="text" id="node-input-server">
+    </div>
+
+    <!-- 操作类型 -->
+    <div class="form-row">
+        <label for="node-input-operation"><i class="fa fa-bolt"></i> 操作</label>
+        <select id="node-input-operation" style="width:auto">
+            <option value="query">查询 (Query) — 返回结果集</option>
+            <option value="execute">执行 (Execute) — 增删改</option>
+        </select>
+    </div>
+
+    <!-- 模式切换 -->
+    <div class="form-row">
+        <label for="node-input-mode"><i class="fa fa-code"></i> 模式</label>
+        <select id="node-input-mode" style="width:auto">
+            <option value="sql">SQL 语句</option>
+            <option value="knex">Knex Builder</option>
+        </select>
+    </div>
+
+    <!-- ── SQL 模式 ── -->
+    <div id="dm-section-sql">
+        <div class="form-row" style="margin-bottom:4px; display:flex; align-items:center;">
+            <label style="flex:1; margin:0;">
+                <i class="fa fa-file-code-o"></i> SQL 语句
+                <span style="font-weight:normal; color:#888; margin-left:8px">
+                    支持 <code>{{msg.payload.xxx}}</code> 变量替换
+                </span>
+            </label>
+            <button id="dm-btn-sql-fs" type="button"
+                style="padding:2px 8px; font-size:12px; cursor:pointer; color:#888; background:transparent; border:1px solid #ccc; border-radius:3px;"
+                title="全屏编辑">
+                <i class="fa fa-expand"></i> 全屏
+            </button>
+        </div>
+        <div class="form-row">
+            <textarea id="node-input-sqlTemplate" rows="9"
+                style="width:100%; font-family:monospace; font-size:12px;
+                       resize:vertical; border:1px solid #ccc; padding:8px;
+                       box-sizing:border-box; background:#1e1e1e; color:#d4d4d4;
+                       border-radius:4px; line-height:1.5"
+                placeholder="-- 查询示例&#10;SELECT * FROM SYSDBA.USERS&#10;WHERE DEPT_ID = {{msg.payload.deptId}}&#10;  AND STATUS = '{{msg.payload.status}}'&#10;&#10;-- 更新示例&#10;UPDATE SYSDBA.USERS&#10;SET NAME = '{{msg.payload.name}}'&#10;WHERE ID = {{msg.payload.id}}"></textarea>
+        </div>
+        <div class="form-tips">
+            <i class="fa fa-exclamation-triangle" style="color:#e67e22"></i>
+            <code>{{变量}}</code> 替换直接拼入 SQL，请确保上游数据可信；如需处理用户输入，请改用 <b>Knex Builder</b> 模式（参数化绑定）。
+        </div>
+    </div>
+
+    <!-- ── Knex Builder 模式 ── -->
+    <div id="dm-section-knex" style="display:none">
+        <div class="form-row" style="margin-bottom:4px; display:flex; align-items:center;">
+            <label style="flex:1; margin:0;">
+                <i class="fa fa-code"></i> Knex 代码
+                <span style="font-weight:normal; color:#888; margin-left:8px">
+                    可用变量: <code>knex</code>、<code>msg</code>、<code>console</code>
+                </span>
+            </label>
+            <button id="dm-btn-knex-fs" type="button"
+                style="padding:2px 8px; font-size:12px; cursor:pointer; color:#888; background:transparent; border:1px solid #ccc; border-radius:3px;"
+                title="全屏编辑">
+                <i class="fa fa-expand"></i> 全屏
+            </button>
+        </div>
+        <div class="form-row">
+            <textarea id="node-input-knexCode" rows="11"
+                style="width:100%; font-family:monospace; font-size:12px;
+                       resize:vertical; border:1px solid #ccc; padding:8px;
+                       box-sizing:border-box; background:#1e1e1e; color:#d4d4d4;
+                       border-radius:4px; line-height:1.5"></textarea>
+        </div>
+        <div class="form-tips">
+            <i class="fa fa-info-circle"></i>
+            使用 <code>return</code> 返回 knex query builder 或 Promise。
+            执行模式返回影响行数（number）。
+        </div>
+    </div>
+
+    <!-- 最大行数（仅查询模式显示） -->
+    <div class="form-row" id="dm-row-maxrows">
+        <label for="node-input-maxRows"><i class="fa fa-list-ol"></i> 最大行数</label>
+        <input type="number" id="node-input-maxRows" placeholder="200" style="width:90px">
+        <span style="margin-left:6px; color:#888">行（超出将截断并警告）</span>
+    </div>
+
+    <!-- 输出字段 -->
+    <div class="form-row">
+        <label for="node-input-outputField"><i class="fa fa-arrow-right"></i> 输出到</label>
+        <span style="padding-right:4px; color:#888">msg.</span><input type="text"
+            id="node-input-outputField" placeholder="payload" style="width:150px">
+    </div>
+</script>
+
+<script type="text/html" data-help-name="dm-knex">
+    <p>达梦数据库查询/执行节点，支持 <b>SQL 语句</b> 和 <b>Knex Builder</b> 两种模式。</p>
+
+    <h3>输入</h3>
+    <dl class="message-properties">
+        <dt>payload <span class="property-type">any</span></dt>
+        <dd>上游节点传入的数据，可通过 <code>{{msg.payload.xxx}}</code> 在 SQL 模板中引用，
+            或在 Knex Builder 中通过 <code>msg.payload.xxx</code> 访问。</dd>
+    </dl>
+
+    <h3>输出</h3>
+    <dl class="message-properties">
+        <dt>payload <span class="property-type">array | object</span></dt>
+        <dd>
+            <b>查询</b>：行对象数组，如 <code>[{ID:1, NAME:"张三"}, ...]</code><br>
+            <b>执行</b>：<code>{rowsAffected: n}</code>
+        </dd>
+        <dt>dm_rowCount <span class="property-type">number</span></dt>
+        <dd>查询模式下返回的实际行数</dd>
+        <dt>dm_sql <span class="property-type">string</span></dt>
+        <dd>SQL 模式下，变量替换后实际执行的 SQL 语句（调试用）</dd>
+    </dl>
+
+    <h3>SQL 模式示例</h3>
+    <p>使用 <code>{{msg.xxx}}</code> 引用上游数据（Mustache 风格）：</p>
+    <pre>SELECT ID, NAME, EMAIL
+FROM SYSDBA.USERS
+WHERE DEPT_ID = {{msg.payload.deptId}}
+  AND STATUS = 1
+ORDER BY CREATE_TIME DESC</pre>
+    <p><b>安全提示：</b>变量直接拼入 SQL，仅适用于可信数据源。</p>
+
+    <h3>Knex Builder 模式示例</h3>
+    <p>查询——参数自动参数化绑定，防注入：</p>
+    <pre>return knex('SYSDBA.USERS')
+  .where('DEPT_ID', msg.payload.deptId)
+  .where('STATUS', 1)
+  .orderBy('CREATE_TIME', 'desc')
+  .limit(msg.payload.pageSize || 20)
+  .offset((msg.payload.page || 0) * 20)
+  .select(['ID', 'NAME', 'EMAIL']);</pre>
+    <p>批量更新：</p>
+    <pre>return knex('SYSDBA.USERS')
+  .where('ID', msg.payload.id)
+  .update({
+    NAME:        msg.payload.name,
+    UPDATE_TIME: knex.fn.now(),
+  });</pre>
+</script>

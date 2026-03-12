@@ -1,0 +1,11 @@
+{
+  "name": "node-red-contrib-dm",
+  "version": "1.0.0",
+  "description": "Node-RED nodes for DM Database (达梦数据库)",
+  "node-red": {
+    "nodes": {
+      "dm-knex-config": "dm-knex-config.js",
+      "dm-knex": "dm-knex.js"
+    }
+  }
+}

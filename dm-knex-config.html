@@ -1,0 +1,121 @@
+<script type="text/javascript">
+    RED.nodes.registerType('dm-knex-config', {
+        category: 'config',
+        defaults: {
+            name:           { value: '' },
+            host:           { value: 'localhost', required: true },
+            port:           { value: 5236, required: true, validate: RED.validators.number() },
+            schema:         { value: '' },
+            poolMin:        { value: 0, validate: RED.validators.number() },
+            poolMax:        { value: 10, validate: RED.validators.number() },
+            acquireTimeout: { value: 60000, validate: RED.validators.number() },
+            fetchAsString:  { value: '' },
+            compatible:     { value: 'mysql' },
+        },
+        credentials: {
+            user:     { type: 'text' },
+            password: { type: 'password' },
+        },
+        label: function () {
+            return this.name || (this.host + ':' + this.port);
+        },
+    });
+</script>
+
+<script type="text/html" data-template-name="dm-knex-config">
+    <div class="form-row">
+        <label for="node-config-input-name"><i class="fa fa-tag"></i> 名称</label>
+        <input type="text" id="node-config-input-name" placeholder="可选，用于区分多个连接">
+    </div>
+
+    <div class="form-row">
+        <label style="width:100%; color:#888; font-weight:bold; margin-bottom:4px;">
+            <i class="fa fa-server"></i> 连接信息
+        </label>
+    </div>
+    <div class="form-row">
+        <label for="node-config-input-host" style="width:80px">主机</label>
+        <input type="text" id="node-config-input-host" placeholder="localhost" style="width:calc(60% - 80px)">
+        <label for="node-config-input-port" style="width:40px; text-align:right">端口</label>
+        <input type="number" id="node-config-input-port" placeholder="5236" style="width:80px; margin-left:4px">
+    </div>
+    <div class="form-row">
+        <label for="node-config-input-user" style="width:80px"><i class="fa fa-user"></i> 用户名</label>
+        <input type="text" id="node-config-input-user" placeholder="SYSDBA" style="width:calc(100% - 90px)">
+    </div>
+    <div class="form-row">
+        <label for="node-config-input-password" style="width:80px"><i class="fa fa-lock"></i> 密码</label>
+        <input type="password" id="node-config-input-password" style="width:calc(100% - 90px)">
+    </div>
+    <div class="form-row">
+        <label for="node-config-input-schema" style="width:80px"><i class="fa fa-database"></i> Schema</label>
+        <input type="text" id="node-config-input-schema" placeholder="默认与用户名相同，可不填" style="width:calc(100% - 90px)">
+    </div>
+
+    <div class="form-row">
+        <label style="width:100%; color:#888; font-weight:bold; margin-top:8px; margin-bottom:4px;">
+            <i class="fa fa-cogs"></i> 连接池
+        </label>
+    </div>
+    <div class="form-row">
+        <label for="node-config-input-poolMin" style="width:100px">最小连接数</label>
+        <input type="number" id="node-config-input-poolMin" placeholder="0" style="width:70px">
+        <span style="margin-left:16px; color:#888">（推荐 0，空闲连接可被完全回收）</span>
+    </div>
+    <div class="form-row">
+        <label for="node-config-input-poolMax" style="width:100px">最大连接数</label>
+        <input type="number" id="node-config-input-poolMax" placeholder="10" style="width:70px">
+    </div>
+    <div class="form-row">
+        <label for="node-config-input-acquireTimeout" style="width:100px">获取超时</label>
+        <input type="number" id="node-config-input-acquireTimeout" placeholder="60000" style="width:90px">
+        <span style="margin-left:4px; color:#888">ms</span>
+    </div>
+
+    <div class="form-row">
+        <label style="width:100%; color:#888; font-weight:bold; margin-top:8px; margin-bottom:4px;">
+            <i class="fa fa-sliders"></i> 高级
+        </label>
+    </div>
+    <div class="form-row">
+        <label for="node-config-input-fetchAsString" style="width:100px">字符串返回</label>
+        <input type="text" id="node-config-input-fetchAsString" placeholder="NUMBER,CLOB（逗号分隔）" style="width:calc(100% - 110px)">
+    </div>
+    <div class="form-row">
+        <label for="node-config-input-compatible" style="width:100px">兼容模式</label>
+        <select id="node-config-input-compatible" style="width:150px">
+            <option value="mysql">mysql</option>
+            <option value="">oracle</option>
+        </select>
+    </div>
+</script>
+
+<script type="text/html" data-help-name="dm-knex-config">
+    <p>达梦数据库连接配置节点，管理共享连接池。可被多个 <b>dm-node</b> 节点引用。</p>
+
+    <h3>连接</h3>
+    <dl class="message-properties">
+        <dt>主机 / 端口</dt>
+        <dd>达梦数据库服务地址，默认 <code>localhost:5236</code></dd>
+        <dt>Schema <span class="property-type">可选</span></dt>
+        <dd>指定默认 Schema，未填则与用户名相同</dd>
+    </dl>
+
+    <h3>连接池（tarn.js）</h3>
+    <dl class="message-properties">
+        <dt>最小连接数</dt>
+        <dd>推荐 <code>0</code>，避免空闲连接长期占用数据库资源</dd>
+        <dt>最大连接数</dt>
+        <dd>并发上限，默认 <code>10</code></dd>
+        <dt>获取超时</dt>
+        <dd>等待可用连接的最长时间（ms），超时将抛出错误，默认 <code>60000</code></dd>
+    </dl>
+
+    <h3>高级</h3>
+    <dl class="message-properties">
+        <dt>字符串返回</dt>
+        <dd>逗号分隔，如 <code>NUMBER,CLOB</code>，将指定类型的列值以字符串返回</dd>
+        <dt>兼容模式</dt>
+        <dd>默认 <code>mysql</code>（推荐）；选择 <code>oracle</code> 可切换为 Oracle 兼容语法</dd>
+    </dl>
+</script>
