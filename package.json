@@ -1,5 +1,5 @@
 {
-  "name": "node-red-contrib-dm",
+  "name": "node-red-contrib-dm-knex",
   "version": "1.0.0",
   "description": "Node-RED nodes for DM Database (达梦数据库)",
   "node-red": {

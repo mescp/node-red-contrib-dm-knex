@@ -1,4 +1,4 @@
-# node-red-contrib-dm
+# node-red-contrib-dm-knex
 
 Node-RED 自定义节点，用于对接**达梦数据库（DM Database）**，基于 [knex](https://knexjs.org/) + [knex-dm](https://www.npmjs.com/package/knex-dm) 实现。
 
@@ -167,7 +167,7 @@ SQL 语句和 Knex Builder 编辑区右上角均有「全屏」按钮，点击�
 ## 目录结构
 
 ```
-node-red-contrib-dm/
+node-red-contrib-dm-knex/
 ├── dm-knex-config.js    # 配置节点 JS（连接池管理）
 ├── dm-knex-config.html  # 配置节点 UI
 ├── dm-knex.js           # 工作节点 JS
